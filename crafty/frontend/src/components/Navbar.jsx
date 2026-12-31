@@ -18,6 +18,7 @@ import "./Navbar.css";
 
 import { useCart } from "../context/CartContext";
 import { searchProducts } from "../services/productService";
+import { getApiErrorMessage } from "../services/apiError";
 import { getMyUnreadNotificationCount } from "../services/notificationService";
 
 import craftieLogo from "../assets/Craftie-Diy-Logo.png";
@@ -216,8 +217,10 @@ function Navbar() {
           console.error("Product search error:", error);
           setSearchResults([]);
           setSearchError(
-            error.response?.data?.message ||
+            getApiErrorMessage(
+              error,
               "Unable to search products. Please try again.",
+            ),
           );
         }
       } finally {

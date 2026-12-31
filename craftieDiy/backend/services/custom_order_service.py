@@ -1,9 +1,107 @@
 from extensions import db
 from models.address import Address
 from models.custom_order import CustomOrder
+from models.custom_order_status_history import CustomOrderStatusHistory
 from models.product import Product
-from datetime import datetime
-from decimal import Decimal
+from datetime import datetime, timezone
+from decimal import Decimal, InvalidOperation
+
+
+CUSTOM_ORDER_STATUS_TRANSITIONS = {
+    "pending": {"approved", "rejected", "cancelled"},
+    "quoted": {"approved", "rejected", "cancelled"},
+    "accepted": {"in_progress", "rejected", "cancelled"},
+    "approved": {"in_progress", "rejected", "cancelled"},
+    "processing": {"ready_for_shipping", "cancelled"},
+    "in_progress": {"ready_for_shipping", "cancelled"},
+    "ready_for_shipping": {"shipped", "cancelled"},
+    "shipped": {"out_for_delivery"},
+    "out_for_delivery": {"delivered"},
+    "delivered": set(),
+    "completed": set(),
+    "rejected": set(),
+    "cancelled": set(),
+}
+
+ADMIN_UPDATABLE_CUSTOM_ORDER_STATUSES = {
+    "approved",
+    "in_progress",
+    "ready_for_shipping",
+    "shipped",
+    "out_for_delivery",
+    "delivered",
+    "rejected",
+    "cancelled",
+}
+
+
+def _utc_now_naive():
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def _record_custom_order_status(
+    custom_order,
+    previous_status,
+    new_status,
+    updated_by_admin_id=None,
+    updated_by_user_id=None,
+    admin_note=None,
+):
+    db.session.add(
+        CustomOrderStatusHistory(
+            custom_order_id=custom_order.id,
+            previous_status=previous_status,
+            new_status=new_status,
+            updated_by_admin_id=updated_by_admin_id,
+            updated_by_user_id=updated_by_user_id,
+            admin_note=admin_note,
+        )
+    )
+
+
+def _set_custom_order_status(
+    custom_order,
+    new_status,
+    updated_by_admin_id=None,
+    updated_by_user_id=None,
+    admin_note=None,
+):
+    previous_status = custom_order.status
+    if previous_status == new_status:
+        return False
+
+    custom_order.status = new_status
+    custom_order.updated_at = _utc_now_naive()
+    _record_custom_order_status(
+        custom_order,
+        previous_status,
+        new_status,
+        updated_by_admin_id=updated_by_admin_id,
+        updated_by_user_id=updated_by_user_id,
+        admin_note=admin_note,
+    )
+    return True
+
+
+def _validate_admin_status_transition(current_status, requested_status):
+    if not isinstance(requested_status, str):
+        return None, "Invalid custom order status"
+
+    normalized_status = requested_status.strip().lower()
+    if normalized_status not in ADMIN_UPDATABLE_CUSTOM_ORDER_STATUSES:
+        return None, "Invalid custom order status"
+
+    allowed_transitions = CUSTOM_ORDER_STATUS_TRANSITIONS.get(
+        str(current_status or "").strip().lower(),
+        set(),
+    )
+    if normalized_status not in allowed_transitions:
+        return None, (
+            f"Cannot change custom order status from "
+            f"{current_status} to {normalized_status}"
+        )
+
+    return normalized_status, None
 
 
 # =========================================================
@@ -115,6 +213,13 @@ def create_custom_order(
     db.session.add(custom_order)
 
     try:
+        db.session.flush()
+        _record_custom_order_status(
+            custom_order,
+            previous_status=None,
+            new_status="pending",
+            updated_by_user_id=user_id,
+        )
         db.session.commit()
 
     except Exception as e:
@@ -320,8 +425,11 @@ def cancel_custom_order(
             "This custom order cannot be cancelled"
         )
 
-    custom_order.status = "cancelled"
-    custom_order.updated_at = datetime.utcnow()
+    _set_custom_order_status(
+        custom_order,
+        "cancelled",
+        updated_by_user_id=user_id,
+    )
 
     try:
         db.session.commit()
@@ -360,8 +468,11 @@ def accept_custom_order(
             "Only quoted custom orders can be accepted"
         )
 
-    custom_order.status = "accepted"
-    custom_order.updated_at = datetime.utcnow()
+    _set_custom_order_status(
+        custom_order,
+        "accepted",
+        updated_by_user_id=user_id,
+    )
 
     try:
         db.session.commit()
@@ -394,8 +505,11 @@ def reject_custom_order(user_id, custom_order_id):
     if custom_order.status != "quoted":
         return None, "Only quoted custom orders can be rejected"
 
-    custom_order.status = "rejected"
-    custom_order.updated_at = datetime.utcnow()
+    _set_custom_order_status(
+        custom_order,
+        "rejected",
+        updated_by_user_id=user_id,
+    )
 
     try:
         db.session.commit()
@@ -454,7 +568,8 @@ def admin_update_custom_order(
     custom_order_id,
     status=None,
     estimated_price=None,
-    admin_notes=None
+    admin_notes=None,
+    admin_id=None,
 ):
     """
     Admin updates custom order quotation/status.
@@ -472,52 +587,48 @@ def admin_update_custom_order(
     # Status
     # -----------------------------------------------------
 
+    new_status = None
     if status is not None:
-
-        status = str(
-            status
-        ).lower().strip()
-
-        allowed_statuses = [
-            "pending",
-            "quoted",
-            "accepted",
-            "rejected",
-            "in_progress",
-            "completed",
-            "cancelled"
-        ]
-
-        if status not in allowed_statuses:
-            return None, (
-                "Invalid custom order status"
-            )
-
-        custom_order.status = status
+        new_status, error = _validate_admin_status_transition(
+            custom_order.status,
+            status,
+        )
+        if error:
+            return None, error
 
     # -----------------------------------------------------
     # Estimated price
     # -----------------------------------------------------
 
+    new_estimated_price = None
     if estimated_price is not None:
-
         try:
-            estimated_price = Decimal(
+            new_estimated_price = Decimal(
                 str(estimated_price)
             )
-        except (ValueError, TypeError):
+        except (InvalidOperation, ValueError, TypeError):
             return None, (
                 "Invalid estimated price"
             )
 
-        if estimated_price < 0:
+        if not new_estimated_price.is_finite():
+            return None, "Invalid estimated price"
+
+        if new_estimated_price < 0:
             return None, (
                 "Estimated price cannot be negative"
             )
 
-        custom_order.estimated_price = (
-            estimated_price
+    if new_status is not None:
+        _set_custom_order_status(
+            custom_order,
+            new_status,
+            updated_by_admin_id=admin_id,
+            admin_note=admin_notes,
         )
+
+    if new_estimated_price is not None:
+        custom_order.estimated_price = new_estimated_price
 
     # -----------------------------------------------------
     # Admin notes
@@ -526,7 +637,8 @@ def admin_update_custom_order(
     if admin_notes is not None:
         custom_order.admin_notes = admin_notes
 
-    custom_order.updated_at = datetime.utcnow()
+    if new_status is None:
+        custom_order.updated_at = datetime.utcnow()
 
     try:
         db.session.commit()
@@ -544,7 +656,8 @@ def admin_update_custom_order(
 
 def admin_reject_custom_order(
     custom_order_id,
-    admin_notes=None
+    admin_notes=None,
+    admin_id=None,
 ):
     """
     Admin rejects a custom order.
@@ -558,20 +671,22 @@ def admin_reject_custom_order(
     if not custom_order:
         return None, "Custom order not found"
 
-    if custom_order.status in [
-        "completed",
-        "cancelled"
-    ]:
-        return None, (
-            "This custom order cannot be rejected"
-        )
+    _, transition_error = _validate_admin_status_transition(
+        custom_order.status,
+        "rejected",
+    )
+    if transition_error:
+        return None, transition_error
 
-    custom_order.status = "rejected"
+    _set_custom_order_status(
+        custom_order,
+        "rejected",
+        updated_by_admin_id=admin_id,
+        admin_note=admin_notes,
+    )
 
     if admin_notes is not None:
         custom_order.admin_notes = admin_notes
-
-    custom_order.updated_at = datetime.utcnow()
 
     try:
         db.session.commit()
@@ -589,7 +704,8 @@ def admin_reject_custom_order(
 
 def admin_cancel_custom_order(
     custom_order_id,
-    admin_notes=None
+    admin_notes=None,
+    admin_id=None,
 ):
     """
     Admin cancels a custom order.
@@ -603,17 +719,22 @@ def admin_cancel_custom_order(
     if not custom_order:
         return None, "Custom order not found"
 
-    if custom_order.status == "completed":
-        return None, (
-            "Completed custom orders cannot be cancelled"
-        )
+    _, transition_error = _validate_admin_status_transition(
+        custom_order.status,
+        "cancelled",
+    )
+    if transition_error:
+        return None, transition_error
 
-    custom_order.status = "cancelled"
+    _set_custom_order_status(
+        custom_order,
+        "cancelled",
+        updated_by_admin_id=admin_id,
+        admin_note=admin_notes,
+    )
 
     if admin_notes is not None:
         custom_order.admin_notes = admin_notes
-
-    custom_order.updated_at = datetime.utcnow()
 
     try:
         db.session.commit()
@@ -632,7 +753,8 @@ def admin_cancel_custom_order(
 def set_custom_order_quote(
     custom_order_id,
     estimated_price,
-    admin_notes=None
+    admin_notes=None,
+    admin_id=None,
 ):
     """
     Admin gives a price quotation to the customer.
@@ -654,10 +776,13 @@ def set_custom_order_quote(
         estimated_price = Decimal(
             str(estimated_price)
         )
-    except (ValueError, TypeError):
+    except (InvalidOperation, ValueError, TypeError):
         return None, (
             "Invalid estimated price"
         )
+
+    if not estimated_price.is_finite():
+        return None, "Invalid estimated price"
 
     if estimated_price < 0:
         return None, (
@@ -668,11 +793,7 @@ def set_custom_order_quote(
     # Check current status
     # -----------------------------------------------------
 
-    if custom_order.status in [
-        "cancelled",
-        "rejected",
-        "completed"
-    ]:
+    if custom_order.status not in {"pending", "quoted"}:
         return None, (
             "Quotation cannot be created for this order"
         )
@@ -681,12 +802,18 @@ def set_custom_order_quote(
         estimated_price
     )
 
-    custom_order.status = "quoted"
+    status_changed = _set_custom_order_status(
+        custom_order,
+        "quoted",
+        updated_by_admin_id=admin_id,
+        admin_note=admin_notes,
+    )
 
     if admin_notes is not None:
         custom_order.admin_notes = admin_notes
 
-    custom_order.updated_at = datetime.utcnow()
+    if not status_changed:
+        custom_order.updated_at = datetime.utcnow()
 
     try:
         db.session.commit()
@@ -704,7 +831,9 @@ def set_custom_order_quote(
 
 def update_custom_order_status(
     custom_order_id,
-    status
+    status,
+    admin_id=None,
+    admin_note=None,
 ):
     """
     Update custom order status.
@@ -720,27 +849,24 @@ def update_custom_order_status(
     if not custom_order:
         return None, "Custom order not found"
 
-    status = str(
-        status
-    ).lower().strip()
+    status, error = _validate_admin_status_transition(
+        custom_order.status,
+        status,
+    )
+    if error:
+        return None, error
 
-    allowed_statuses = [
-        "pending",
-        "quoted",
-        "accepted",
-        "rejected",
-        "in_progress",
-        "completed",
-        "cancelled"
-    ]
+    if admin_note is not None and not isinstance(admin_note, str):
+        return None, "Admin note must be text"
+    if admin_note and len(admin_note) > 2000:
+        return None, "Admin note must be 2000 characters or fewer"
 
-    if status not in allowed_statuses:
-        return None, (
-            "Invalid custom order status"
-        )
-
-    custom_order.status = status
-    custom_order.updated_at = datetime.utcnow()
+    _set_custom_order_status(
+        custom_order,
+        status,
+        updated_by_admin_id=admin_id,
+        admin_note=admin_note,
+    )
 
     try:
         db.session.commit()
@@ -750,6 +876,18 @@ def update_custom_order_status(
         return None, str(e)
 
     return custom_order, None
+
+
+def get_custom_order_status_history(custom_order_id):
+    return (
+        CustomOrderStatusHistory.query
+        .filter_by(custom_order_id=custom_order_id)
+        .order_by(
+            CustomOrderStatusHistory.created_at.asc(),
+            CustomOrderStatusHistory.id.asc(),
+        )
+        .all()
+    )
 
 
 # =========================================================

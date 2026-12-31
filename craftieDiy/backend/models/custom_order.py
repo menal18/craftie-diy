@@ -99,5 +99,13 @@ class CustomOrder(db.Model):
         backref=db.backref("custom_orders", lazy=True)
     )
 
+    status_history = db.relationship(
+        "CustomOrderStatusHistory",
+        back_populates="custom_order",
+        cascade="all, delete-orphan",
+        order_by="CustomOrderStatusHistory.created_at",
+        lazy=True,
+    )
+
     def __repr__(self):
         return f"<CustomOrder {self.id}>"

@@ -708,7 +708,7 @@ from models.cart_item import CartItem
 from models.product import Product
 from models.address import Address
 
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 import random
 
@@ -724,6 +724,8 @@ from services.promo_code_service import (
 
 
 CENT = Decimal("0.01")
+PREPARATION_TIME_DAYS = 15
+BUSINESS_TIMEZONE = timezone(timedelta(hours=5, minutes=30))
 
 
 def money_decimal(value):
@@ -733,6 +735,19 @@ def money_decimal(value):
         ).quantize(CENT, rounding=ROUND_HALF_UP)
     except (InvalidOperation, TypeError, ValueError):
         raise ValueError("Invalid monetary value")
+
+
+def apply_order_status(order, new_status):
+    previous_status = order.order_status
+    status_updated_at = utc_now_naive()
+    order.order_status = new_status
+    order.updated_at = status_updated_at
+    if (
+        new_status == "shipped"
+        and previous_status != "shipped"
+        and order.actual_shipped_at is None
+    ):
+        order.actual_shipped_at = status_updated_at
 
 
 # =========================================================
@@ -811,6 +826,13 @@ def order_to_dict(order):
         "payment_method": order.payment_method,
         "payment_status": order.payment_status,
         "order_status": order.order_status,
+        "preparation_time_days": PREPARATION_TIME_DAYS,
+        "expected_dispatch_date": (
+            order.expected_dispatch_date.isoformat()
+            if order.expected_dispatch_date
+            else None
+        ),
+        "actual_shipped_at": utc_timestamp_iso(order.actual_shipped_at),
 
         "notes": order.notes,
 
@@ -977,6 +999,14 @@ def create_order(
         if total < 0:
             total = Decimal("0.00")
 
+        created_at = utc_now_naive()
+        expected_dispatch_date = (
+            created_at.replace(tzinfo=timezone.utc)
+            .astimezone(BUSINESS_TIMEZONE)
+            .date()
+            + timedelta(days=PREPARATION_TIME_DAYS)
+        )
+
         order = Order(
             order_number=generate_order_number(),
             user_id=user_id,
@@ -995,7 +1025,10 @@ def create_order(
             payment_method=payment_method,
             payment_status="pending",
             order_status="pending",
-            notes=notes
+            notes=notes,
+            created_at=created_at,
+            updated_at=created_at,
+            expected_dispatch_date=expected_dispatch_date,
         )
 
         db.session.add(order)
@@ -1112,8 +1145,7 @@ def cancel_user_order(user_id, order_id):
     # Cancel order
     # -----------------------------------------------------
 
-    order.order_status = "cancelled"
-    order.updated_at = utc_now_naive()
+    apply_order_status(order, "cancelled")
 
     db.session.commit()
 
@@ -1154,8 +1186,7 @@ def update_order_status(
     if new_status not in allowed_statuses:
         return None, "Invalid order status"
 
-    order.order_status = new_status
-    order.updated_at = utc_now_naive()
+    apply_order_status(order, new_status)
 
     db.session.commit()
 

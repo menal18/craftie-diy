@@ -823,6 +823,35 @@
   font-weight: 500;
 }
 
+.checkout-preparation-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  margin-top: 20px;
+  padding: 15px;
+  border: 1px solid #cfe3d1;
+  border-radius: 12px;
+  background: #edf6ee;
+  color: #285535;
+}
+
+.checkout-preparation-notice > svg {
+  flex: 0 0 auto;
+  color: #356e43;
+}
+
+.checkout-preparation-notice strong {
+  display: block;
+  font-size: 13px;
+}
+
+.checkout-preparation-notice p {
+  margin: 5px 0 0;
+  color: #456b4c;
+  font-size: 11px;
+  line-height: 1.55;
+}
+
 /* =========================================================
    PLACE ORDER
 ========================================================= */

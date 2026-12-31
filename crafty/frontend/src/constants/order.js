@@ -1,0 +1,1 @@
+export const PRODUCT_PREPARATION_DAYS = 15;

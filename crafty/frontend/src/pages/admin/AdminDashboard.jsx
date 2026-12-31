@@ -1,6 +1,6 @@
 
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   Users,
   Package,
@@ -34,43 +34,62 @@ function AdminDashboard() {
   const [error, setError] = useState("");
   const { clearCart } = useCart();
 
-  useEffect(() => {
-    loadDashboard();
+  const handleDashboardError = useCallback((error) => {
+    console.error("Admin dashboard error:", error);
+
+    if (error?.response?.status === 401) {
+      localStorage.removeItem("token");
+      localStorage.removeItem("user");
+
+      navigate("/login", {
+        state: {
+          from: "/admin/dashboard",
+        },
+      });
+
+      return;
+    }
+
+    if (error?.response?.status === 403) {
+      setError("You do not have permission to access the admin dashboard.");
+      return;
+    }
+
+    const status = error?.response?.status;
+    const responseMessage = error?.response?.data?.message;
+
+    setError(
+      responseMessage ||
+        (status
+          ? `Dashboard request failed with status ${status}.`
+          : error?.message === "Network Error"
+            ? "Unable to reach the admin API. Check the connection, API URL, and CORS configuration."
+            : error?.message || "Unable to load dashboard."),
+    );
+  }, [navigate]);
+
+  const handleDashboardResponse = useCallback((response) => {
+    setDashboard(response?.dashboard || null);
   }, []);
 
-  const loadDashboard = async () => {
-    try {
-      setLoading(true);
-      setError("");
+  const finishDashboardLoad = useCallback(() => {
+    setLoading(false);
+  }, []);
 
-      const response = await getAdminDashboard();
+  useEffect(() => {
+    getAdminDashboard()
+      .then(handleDashboardResponse)
+      .catch(handleDashboardError)
+      .finally(finishDashboardLoad);
+  }, [finishDashboardLoad, handleDashboardError, handleDashboardResponse]);
 
-      setDashboard(response?.dashboard || null);
-    } catch (error) {
-      console.error("Admin dashboard error:", error);
-
-      if (error?.response?.status === 401) {
-        localStorage.removeItem("token");
-        localStorage.removeItem("user");
-
-        navigate("/login", {
-          state: {
-            from: "/admin/dashboard",
-          },
-        });
-
-        return;
-      }
-
-      if (error?.response?.status === 403) {
-        setError("You do not have permission to access the admin dashboard.");
-        return;
-      }
-
-      setError(error?.response?.data?.message || "Unable to load dashboard.");
-    } finally {
-      setLoading(false);
-    }
+  const refreshDashboard = () => {
+    setLoading(true);
+    setError("");
+    getAdminDashboard()
+      .then(handleDashboardResponse)
+      .catch(handleDashboardError)
+      .finally(finishDashboardLoad);
   };
 
   const handleLogout = () => {
@@ -113,7 +132,7 @@ function AdminDashboard() {
 
             <button
               type="button"
-              onClick={loadDashboard}
+              onClick={refreshDashboard}
               className="admin-retry-button"
             >
               <RefreshCw size={16} />
@@ -154,7 +173,7 @@ function AdminDashboard() {
             <button
               type="button"
               className="admin-refresh-button"
-              onClick={loadDashboard}
+              onClick={refreshDashboard}
             >
               <RefreshCw size={16} />
               <span>Refresh</span>

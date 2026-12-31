@@ -79,10 +79,17 @@ export const getAdminCustomOrders = async () => {
 };
 
 
-export const updateCustomOrderStatus = async (customOrderId, status) => {
+export const updateCustomOrderStatus = async (
+  customOrderId,
+  status,
+  adminNote = "",
+) => {
   const response = await api.put(
     `/api/custom-orders/${customOrderId}/status`,
-    { status }
+    {
+      status,
+      admin_note: adminNote,
+    }
   );
 
   return response.data;

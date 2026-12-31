@@ -5,6 +5,7 @@ import { Link } from "react-router-dom";
 import {
   ArrowRight,
   CalendarDays,
+  CalendarCheck,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
@@ -28,6 +29,7 @@ import {
 } from "../services/orderService";
 import {
   getMyCustomOrders,
+  getCustomOrderTracking,
   acceptCustomOrderQuote,
   rejectCustomOrderQuote,
 } from "../services/customOrderService";
@@ -39,6 +41,9 @@ import {
 } from "../services/reviewService";
 import { getProfile } from "../services/authService";
 import api from "../services/api";
+import { getApiErrorMessage } from "../services/apiError";
+import { PRODUCT_PREPARATION_DAYS } from "../constants/order";
+import { formatDateOnly } from "../utils/dateFormatting";
 
 import "./Orders.css";
 
@@ -165,17 +170,136 @@ const TRACKING_STAGES = [
   { status: "delivered", label: "Delivered", Icon: PackageCheck },
 ];
 
-const getTrackingStageIndex = (status) => {
+const CUSTOM_ORDER_TRACKING_STAGES = [
+  { status: "pending", label: "Pending", Icon: Clock3 },
+  { status: "approved", label: "Approved", Icon: CheckCircle2 },
+  { status: "in_progress", label: "In Progress", Icon: Package },
+  { status: "ready_for_shipping", label: "Ready for Shipping", Icon: PackageCheck },
+  { status: "shipped", label: "Shipped", Icon: Truck },
+  { status: "out_for_delivery", label: "Out for Delivery", Icon: Truck },
+  { status: "delivered", label: "Delivered", Icon: PackageCheck },
+];
+
+const normalizeCustomTrackingStatus = (status) => {
+  const normalizedStatus = String(status || "").trim().toLowerCase();
+  return {
+    accepted: "approved",
+    processing: "in_progress",
+    completed: "delivered",
+  }[normalizedStatus] || normalizedStatus;
+};
+
+const CUSTOM_TRACKABLE_STATUSES = new Set([
+  "accepted",
+  "approved",
+  "processing",
+  "in_progress",
+  "ready_for_shipping",
+  "shipped",
+  "out_for_delivery",
+  "delivered",
+  "completed",
+  "rejected",
+  "cancelled",
+]);
+
+const getTrackingStageIndex = (status, stages = TRACKING_STAGES) => {
   const normalizedStatus = String(status || "").trim().toLowerCase();
 
-  if (normalizedStatus === "completed" || normalizedStatus === "delivered") {
-    return TRACKING_STAGES.length - 1;
+  if (
+    (normalizedStatus === "completed" || normalizedStatus === "delivered") &&
+    stages === TRACKING_STAGES
+  ) {
+    return stages.length - 1;
   }
 
-  return TRACKING_STAGES.findIndex(
+  return stages.findIndex(
     (stage) => stage.status === normalizedStatus,
   );
 };
+
+const formatTrackingTimestamp = (value) => {
+  if (!value) return "Update time unavailable";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "Update time unavailable";
+
+  return date.toLocaleString("en-IN", {
+    timeZone: "Asia/Kolkata",
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: true,
+  });
+};
+
+const TrackingTimeline = ({
+  stages,
+  currentStageIndex,
+  history = [],
+  showTimestamps = false,
+  className = "",
+  label = "Order progress",
+}) => (
+  <ol
+    className={`tracking-timeline${className ? ` ${className}` : ""}`}
+    aria-label={label}
+  >
+    {stages.map((stage, index) => {
+      const isComplete = index < currentStageIndex;
+      const isCurrent = index === currentStageIndex;
+      const StageIcon = isComplete
+        ? CheckCircle2
+        : stage.Icon || Circle;
+      const stageUpdate = history.find(
+        (entry) => entry.new_status === stage.status,
+      );
+
+      return (
+        <li
+          key={stage.status}
+          className={[
+            "tracking-stage",
+            isComplete ? "is-complete" : "",
+            isCurrent ? "is-current" : "",
+          ]
+            .filter(Boolean)
+            .join(" ")}
+          aria-current={isCurrent ? "step" : undefined}
+        >
+          <span className="tracking-stage-icon">
+            <StageIcon size={18} />
+          </span>
+          <span className="tracking-stage-copy">
+            <span>{stage.label}</span>
+            {showTimestamps && (
+              stageUpdate ? (
+                <>
+                  <time
+                    className="tracking-stage-time"
+                    dateTime={stageUpdate.updated_at || undefined}
+                  >
+                    {formatTrackingTimestamp(stageUpdate.updated_at)}
+                  </time>
+                  {stageUpdate.admin_note && (
+                    <span className="tracking-stage-note">
+                      {stageUpdate.admin_note}
+                    </span>
+                  )}
+                </>
+              ) : (
+                <span className="tracking-stage-time tracking-stage-time-pending">
+                  Awaiting update
+                </span>
+              )
+            )}
+          </span>
+        </li>
+      );
+    })}
+  </ol>
+);
 
 const getReviewErrorMessage = (error) => {
   const status = error.response?.status;
@@ -206,6 +330,10 @@ const Orders = () => {
   const [trackingOrder, setTrackingOrder] = useState(null);
   const [trackingLoading, setTrackingLoading] = useState(false);
   const [trackingError, setTrackingError] = useState("");
+  const [customTrackingOrderId, setCustomTrackingOrderId] = useState(null);
+  const [customTrackingData, setCustomTrackingData] = useState(null);
+  const [customTrackingLoading, setCustomTrackingLoading] = useState(false);
+  const [customTrackingError, setCustomTrackingError] = useState("");
   const [cancellingOrder, setCancellingOrder] = useState(null);
   const [productReviews, setProductReviews] = useState({});
   const [reviewLookupLoading, setReviewLookupLoading] = useState(false);
@@ -220,6 +348,7 @@ const Orders = () => {
   const customOrdersRequestIdRef = useRef(0);
   const reviewsRequestIdRef = useRef(0);
   const trackingRequestIdRef = useRef(0);
+  const customTrackingRequestIdRef = useRef(0);
 
   const loadCustomOrders = useCallback(async () => {
     const requestId = ++customOrdersRequestIdRef.current;
@@ -416,6 +545,7 @@ const Orders = () => {
       customOrdersRequestIdRef.current += 1;
       reviewsRequestIdRef.current += 1;
       trackingRequestIdRef.current += 1;
+      customTrackingRequestIdRef.current += 1;
     };
   }, [loadCustomOrders, loadOrders]);
 
@@ -487,6 +617,79 @@ const Orders = () => {
 
   const refreshOrderTracking = () => {
     if (trackingOrderId !== null) void loadOrderTracking(trackingOrderId);
+  };
+
+  const loadCustomOrderTracking = async (orderId) => {
+    const requestId = ++customTrackingRequestIdRef.current;
+    setCustomTrackingError("");
+    setCustomTrackingLoading(true);
+
+    try {
+      const response = await getCustomOrderTracking(orderId);
+      if (
+        !mountedRef.current ||
+        requestId !== customTrackingRequestIdRef.current
+      ) {
+        return;
+      }
+
+      if (
+        !response?.custom_order ||
+        String(response.custom_order.id) !== String(orderId) ||
+        !Array.isArray(response.status_history)
+      ) {
+        throw new Error("The server returned an unexpected custom order tracking response.");
+      }
+
+      setCustomTrackingData(response);
+      setCustomOrders((currentOrders) =>
+        currentOrders.map((order) =>
+          String(order.id) === String(orderId)
+            ? response.custom_order
+            : order,
+        ),
+      );
+    } catch (trackingLoadError) {
+      if (
+        mountedRef.current &&
+        requestId === customTrackingRequestIdRef.current
+      ) {
+        setCustomTrackingError(
+          getApiErrorMessage(
+            trackingLoadError,
+            "Unable to load custom order tracking. Please try again.",
+          ),
+        );
+      }
+    } finally {
+      if (
+        mountedRef.current &&
+        requestId === customTrackingRequestIdRef.current
+      ) {
+        setCustomTrackingLoading(false);
+      }
+    }
+  };
+
+  const toggleCustomOrderTracking = (orderId) => {
+    if (String(customTrackingOrderId) === String(orderId)) {
+      customTrackingRequestIdRef.current += 1;
+      setCustomTrackingOrderId(null);
+      setCustomTrackingData(null);
+      setCustomTrackingError("");
+      setCustomTrackingLoading(false);
+      return;
+    }
+
+    setCustomTrackingOrderId(orderId);
+    setCustomTrackingData(null);
+    void loadCustomOrderTracking(orderId);
+  };
+
+  const refreshCustomOrderTracking = () => {
+    if (customTrackingOrderId !== null) {
+      void loadCustomOrderTracking(customTrackingOrderId);
+    }
   };
 
   const handleCancelOrder = async (orderId) => {
@@ -761,15 +964,21 @@ const Orders = () => {
   const getStatusClass = (status) => {
     switch (status?.toLowerCase()) {
       case "delivered":
+      case "completed":
         return "status-delivered";
 
       case "cancelled":
+      case "rejected":
         return "status-cancelled";
 
       case "shipped":
       case "out_for_delivery":
         return "status-shipped";
 
+      case "accepted":
+      case "approved":
+      case "in_progress":
+      case "ready_for_shipping":
       case "processing":
       case "confirmed":
         return "status-processing";
@@ -921,6 +1130,33 @@ const Orders = () => {
                 const quotedPrice = Number(customOrder.estimated_price);
                 const isUpdating =
                   String(updatingQuoteOrderId) === String(customOrder.id);
+                const isCustomTracking =
+                  String(customTrackingOrderId) === String(customOrder.id);
+                const displayedCustomOrder =
+                  isCustomTracking && customTrackingData?.custom_order
+                    ? customTrackingData.custom_order
+                    : customOrder;
+                const customTrackingStatus =
+                  customTrackingData?.tracking_status ||
+                  normalizeCustomTrackingStatus(displayedCustomOrder.status);
+                const customTrackingStageIndex = getTrackingStageIndex(
+                  customTrackingStatus,
+                  CUSTOM_ORDER_TRACKING_STAGES,
+                );
+                const customTrackingHistory = (
+                  customTrackingData?.status_history || []
+                ).map((entry) => ({
+                  ...entry,
+                  new_status: normalizeCustomTrackingStatus(entry.new_status),
+                }));
+                const isCustomTrackingCancelled =
+                  customTrackingStatus === "cancelled";
+                const isCustomTrackingRejected =
+                  customTrackingStatus === "rejected";
+                const hasUnknownCustomTrackingStatus =
+                  customTrackingStageIndex < 0 &&
+                  !isCustomTrackingCancelled &&
+                  !isCustomTrackingRejected;
 
                 return (
                   <article
@@ -977,6 +1213,118 @@ const Orders = () => {
                         <dd>{customOrder.admin_notes || "No notes provided"}</dd>
                       </div>
                     </dl>
+
+                    {CUSTOM_TRACKABLE_STATUSES.has(status) && (
+                      <section className="order-tracking custom-order-tracking">
+                        <button
+                          type="button"
+                          className="track-order-btn"
+                          onClick={() =>
+                            toggleCustomOrderTracking(customOrder.id)
+                          }
+                          aria-expanded={isCustomTracking}
+                          aria-controls={`custom-order-tracking-${customOrder.id}`}
+                        >
+                          <Truck size={16} />
+                          {isCustomTracking ? "Hide Tracking" : "Track Order"}
+                        </button>
+
+                        {isCustomTracking && (
+                          <div
+                            className="order-tracking-panel"
+                            id={`custom-order-tracking-${customOrder.id}`}
+                          >
+                            <div className="order-tracking-heading">
+                              <div>
+                                <h3>Custom Order #{customOrder.id}</h3>
+                                <p>
+                                  Ordered{" "}
+                                  {formatDate(displayedCustomOrder.created_at)}
+                                </p>
+                              </div>
+                              <button
+                                type="button"
+                                className="refresh-tracking-btn"
+                                onClick={refreshCustomOrderTracking}
+                                disabled={customTrackingLoading}
+                              >
+                                <RefreshCw
+                                  size={15}
+                                  className={
+                                    customTrackingLoading ? "spin" : ""
+                                  }
+                                />
+                                <span>Refresh</span>
+                              </button>
+                            </div>
+
+                            {customTrackingLoading ? (
+                              <div className="tracking-state" role="status">
+                                <div className="orders-spinner" />
+                                <p>Refreshing custom order status...</p>
+                              </div>
+                            ) : customTrackingError ? (
+                              <div className="tracking-error" role="alert">
+                                <p>{customTrackingError}</p>
+                                <button
+                                  type="button"
+                                  onClick={refreshCustomOrderTracking}
+                                >
+                                  Try Again
+                                </button>
+                              </div>
+                            ) : (
+                              <>
+                                <div className="tracking-current-status">
+                                  <span>Current status</span>
+                                  <strong
+                                    className={`order-status ${getStatusClass(
+                                      customTrackingStatus,
+                                    )}`}
+                                  >
+                                    {formatStatus(customTrackingStatus)}
+                                  </strong>
+                                </div>
+
+                                {isCustomTrackingRejected ? (
+                                  <div className="tracking-terminal tracking-cancelled">
+                                    <XCircle size={20} />
+                                    <p>
+                                      This custom order request was rejected.
+                                      Tracking updates are no longer available.
+                                    </p>
+                                  </div>
+                                ) : isCustomTrackingCancelled ? (
+                                  <div className="tracking-terminal tracking-cancelled">
+                                    <XCircle size={20} />
+                                    <p>
+                                      This custom order was cancelled.
+                                      Tracking updates are no longer available.
+                                    </p>
+                                  </div>
+                                ) : hasUnknownCustomTrackingStatus ? (
+                                  <div className="tracking-terminal" role="status">
+                                    <p>
+                                      Tracking stages are unavailable for this
+                                      custom order status.
+                                    </p>
+                                  </div>
+                                ) : (
+                                  <TrackingTimeline
+                                    stages={CUSTOM_ORDER_TRACKING_STAGES}
+                                    currentStageIndex={customTrackingStageIndex}
+                                    history={customTrackingHistory}
+                                    showTimestamps
+                                    className="custom-order-tracking-timeline"
+                                    label="Custom order progress"
+                                  />
+                                )}
+                              </>
+                            )}
+                          </div>
+                        )}
+                      </section>
+                    )}
 
                     {status === "quoted" && (
                       <div className="custom-order-quotation-actions">
@@ -1067,6 +1415,11 @@ const Orders = () => {
                   trackingStatus === "cancelled";
                 const trackingHasUnknownStatus =
                   trackingStageIndex < 0 && !isTrackingCancelled;
+                const isPreparingOrder = [
+                  "pending",
+                  "confirmed",
+                  "processing",
+                ].includes(trackingStatus);
 
                 const items = getOrderItems(order);
 
@@ -1166,6 +1519,23 @@ const Orders = () => {
 
                     </div>
 
+                    <div className="order-dispatch-card">
+                      <CalendarCheck size={21} aria-hidden="true" />
+                      <div>
+                        <span>Expected Dispatch Date</span>
+                        <strong>
+                          {formatDateOnly(order.expected_dispatch_date) ||
+                            "Not available"}
+                        </strong>
+                        <small>
+                          Preparation Time:{" "}
+                          {order.preparation_time_days ??
+                            PRODUCT_PREPARATION_DAYS}{" "}
+                          Days
+                        </small>
+                      </div>
+                    </div>
+
                     <section className="order-tracking">
                       <button
                         type="button"
@@ -1238,6 +1608,29 @@ const Orders = () => {
                                 </strong>
                               </div>
 
+                              {isPreparingOrder && (
+                                <div className="tracking-preparation-notice">
+                                  <Package size={18} aria-hidden="true" />
+                                  <div>
+                                    <strong>
+                                      Preparation Time:{" "}
+                                      {displayedTrackingOrder.preparation_time_days ??
+                                        PRODUCT_PREPARATION_DAYS}{" "}
+                                      Days
+                                    </strong>
+                                    <p>
+                                      Your handmade products are being prepared
+                                      before dispatch.
+                                      {displayedTrackingOrder.expected_dispatch_date
+                                        ? ` Expected dispatch: ${formatDateOnly(
+                                            displayedTrackingOrder.expected_dispatch_date,
+                                          ) || "Not available"}.`
+                                        : ""}
+                                    </p>
+                                  </div>
+                                </div>
+                              )}
+
                               {isTrackingCancelled ? (
                                 <div className="tracking-terminal tracking-cancelled">
                                   <XCircle size={20} />
@@ -1252,39 +1645,10 @@ const Orders = () => {
                                   </p>
                                 </div>
                               ) : (
-                                <ol
-                                  className="tracking-timeline"
-                                  aria-label="Order progress"
-                                >
-                                  {TRACKING_STAGES.map((stage, index) => {
-                                    const isComplete =
-                                      index < trackingStageIndex;
-                                    const isCurrent =
-                                      index === trackingStageIndex;
-                                    const StageIcon = isComplete
-                                      ? CheckCircle2
-                                      : stage.Icon || Circle;
-
-                                    return (
-                                      <li
-                                        key={stage.status}
-                                        className={[
-                                          "tracking-stage",
-                                          isComplete ? "is-complete" : "",
-                                          isCurrent ? "is-current" : "",
-                                        ]
-                                          .filter(Boolean)
-                                          .join(" ")}
-                                        aria-current={isCurrent ? "step" : undefined}
-                                      >
-                                        <span className="tracking-stage-icon">
-                                          <StageIcon size={18} />
-                                        </span>
-                                        <span>{stage.label}</span>
-                                      </li>
-                                    );
-                                  })}
-                                </ol>
+                                <TrackingTimeline
+                                  stages={TRACKING_STAGES}
+                                  currentStageIndex={trackingStageIndex}
+                                />
                               )}
 
                               {String(

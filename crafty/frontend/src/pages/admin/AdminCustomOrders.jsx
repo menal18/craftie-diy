@@ -20,6 +20,62 @@ import api from "../../services/api";
 
 import "./AdminCustomOrders.css";
 
+const CUSTOM_ORDER_STATUS_OPTIONS = [
+  { value: "pending", label: "Pending" },
+  { value: "approved", label: "Approved" },
+  { value: "in_progress", label: "In Progress" },
+  { value: "ready_for_shipping", label: "Ready for Shipping" },
+  { value: "shipped", label: "Shipped" },
+  { value: "out_for_delivery", label: "Out for Delivery" },
+  { value: "delivered", label: "Delivered" },
+  { value: "rejected", label: "Rejected" },
+  { value: "cancelled", label: "Cancelled" },
+];
+
+const CUSTOM_ORDER_STATUS_TRANSITIONS = {
+  pending: ["approved", "rejected", "cancelled"],
+  quoted: ["approved", "rejected", "cancelled"],
+  accepted: ["in_progress", "rejected", "cancelled"],
+  approved: ["in_progress", "rejected", "cancelled"],
+  processing: ["ready_for_shipping", "cancelled"],
+  in_progress: ["ready_for_shipping", "cancelled"],
+  ready_for_shipping: ["shipped", "cancelled"],
+  shipped: ["out_for_delivery"],
+  out_for_delivery: ["delivered"],
+  delivered: [],
+  completed: [],
+  rejected: [],
+  cancelled: [],
+};
+
+const normalizeAdminStatus = (status) => {
+  const normalized = String(status || "pending").trim().toLowerCase();
+  return {
+    accepted: "approved",
+    processing: "in_progress",
+    completed: "delivered",
+  }[normalized] || normalized;
+};
+
+const getAvailableStatusOptions = (currentStatus) => {
+  const normalizedCurrentStatus = normalizeAdminStatus(currentStatus);
+  const options = CUSTOM_ORDER_STATUS_OPTIONS.filter((option) =>
+    (CUSTOM_ORDER_STATUS_TRANSITIONS[normalizedCurrentStatus] || [])
+      .includes(option.value),
+  );
+  const currentOption =
+    CUSTOM_ORDER_STATUS_OPTIONS.find(
+      (option) => option.value === normalizedCurrentStatus,
+    ) || {
+      value: String(currentStatus || "pending"),
+      label: String(currentStatus || "pending")
+        .replaceAll("_", " ")
+        .replace(/\b\w/g, (letter) => letter.toUpperCase()),
+    };
+
+  return [currentOption, ...options];
+};
+
 const resolveReferenceImageUrl = (imageUrl) => {
   if (typeof imageUrl !== "string" || !imageUrl.trim()) {
     return null;
@@ -56,10 +112,13 @@ const AdminCustomOrders = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
+  const [statusFeedback, setStatusFeedback] = useState(null);
 
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
   const [selectedOrder, setSelectedOrder] = useState(null);
+  const [selectedStatus, setSelectedStatus] = useState("pending");
+  const [statusNote, setStatusNote] = useState("");
   const [updatingStatus, setUpdatingStatus] = useState(false);
   const [previewImage, setPreviewImage] = useState(null);
   const [failedReferenceImage, setFailedReferenceImage] = useState(null);
@@ -159,7 +218,13 @@ const formatDate = (date) => {
       return "cancelled";
     }
 
-    if (value === "processing" || value === "in_progress") {
+    if (
+      value === "processing" ||
+      value === "in_progress" ||
+      value === "ready_for_shipping" ||
+      value === "shipped" ||
+      value === "out_for_delivery"
+    ) {
       return "processing";
     }
 
@@ -208,11 +273,19 @@ const formatDate = (date) => {
   ).length;
 
   const processingCount = orders.filter(
-    (order) => String(order.status || "").toLowerCase() === "processing"
+    (order) =>
+      [
+        "processing",
+        "in_progress",
+        "ready_for_shipping",
+        "shipped",
+        "out_for_delivery",
+      ].includes(
+        String(order.status || "").toLowerCase(),
+      )
   ).length;
-
   const completedCount = orders.filter((order) =>
-    ["completed", "delivered", "approved"].includes(
+    ["completed", "delivered"].includes(
       String(order.status || "").toLowerCase()
     )
   ).length;
@@ -224,6 +297,8 @@ const formatDate = (date) => {
 
   const handleViewOrder = (order) => {
     setSelectedOrder(order);
+    setSelectedStatus(normalizeAdminStatus(order.status));
+    setStatusNote("");
     setQuotedPrice(
       order.estimated_price != null
         ? String(order.estimated_price)
@@ -291,6 +366,7 @@ const formatDate = (date) => {
       );
 
       setSelectedOrder(finalOrder);
+      setSelectedStatus(normalizeAdminStatus(finalOrder.status));
       setQuotedPrice(String(finalOrder.estimated_price));
       setAdminNotes(finalOrder.admin_notes || "");
       setSuccess(
@@ -318,43 +394,86 @@ const formatDate = (date) => {
 
 
 
-  const handleStatusChange = async (order, newStatus) => {
+  const handleStatusChange = async (
+    order,
+    newStatus,
+    note = "",
+    showInlineFeedback = false,
+  ) => {
+    const currentStatus = normalizeAdminStatus(order.status);
+    if (newStatus === currentStatus) return;
+
+    if (
+      !(CUSTOM_ORDER_STATUS_TRANSITIONS[currentStatus] || [])
+        .includes(newStatus)
+    ) {
+      const message = "That custom order status transition is not allowed.";
+      if (showInlineFeedback) {
+        setStatusFeedback({ type: "error", message });
+      } else {
+        setError(message);
+        setSuccess("");
+      }
+      return;
+    }
+
+    const nextStatusLabel =
+      CUSTOM_ORDER_STATUS_OPTIONS.find(
+        (option) => option.value === newStatus,
+      )?.label || newStatus;
+    if (
+      !window.confirm(
+        `Update custom order #${order.id} to ${nextStatusLabel}?`,
+      )
+    ) {
+      return;
+    }
+
     try {
       setUpdatingStatus(true);
-      setError("");
-      setSuccess("");
+      setStatusFeedback(null);
+      if (!showInlineFeedback) {
+        setError("");
+        setSuccess("");
+      }
 
-      const response = await updateCustomOrderStatus(order.id, newStatus);
-
-      const updatedOrder = response.custom_order ||
-        response.order || {
-          ...order,
-          status: newStatus,
-        };
+      const response = await updateCustomOrderStatus(
+        order.id,
+        newStatus,
+        note,
+      );
+      const updatedOrder = response.custom_order;
+      if (
+        !updatedOrder ||
+        String(updatedOrder.id) !== String(order.id) ||
+        updatedOrder.status !== newStatus
+      ) {
+        throw new Error("The server returned an unexpected status response.");
+      }
 
       setOrders((previous) =>
         previous.map((item) =>
-          item.id === order.id
-            ? {
-                ...item,
-                ...updatedOrder,
-                status: newStatus,
-              }
+          String(item.id) === String(order.id)
+            ? { ...item, ...updatedOrder }
             : item
         )
       );
 
       setSelectedOrder((previous) =>
-        previous
-          ? {
-              ...previous,
-              ...updatedOrder,
-              status: newStatus,
-            }
+        previous && String(previous.id) === String(order.id)
+          ? { ...previous, ...updatedOrder }
           : previous
       );
 
-      setSuccess("Custom order status updated successfully");
+      setSelectedStatus(normalizeAdminStatus(updatedOrder.status));
+      setStatusNote("");
+      const message =
+        response.message || "Custom order status updated successfully";
+      if (showInlineFeedback) {
+        setStatusFeedback({ type: "success", message });
+      } else {
+        setSuccess(message);
+      }
     } catch (err) {
       console.error("Custom order status error:", err);
 
@@ -365,9 +484,15 @@ const formatDate = (date) => {
         return;
       }
 
-      setError(
-        err.response?.data?.message || "Failed to update order status"
-      );
+      const message =
+        err.response?.data?.message ||
+        err.message ||
+        "Failed to update order status";
+      if (showInlineFeedback) {
+        setStatusFeedback({ type: "error", message });
+      } else {
+        setError(message);
+      }
     } finally {
       setUpdatingStatus(false);
     }
@@ -457,11 +582,15 @@ const formatDate = (date) => {
         >
           <option value="all">All Status</option>
           <option value="pending">Pending</option>
+          <option value="approved">Approved</option>
           <option value="quoted">Quoted</option>
           <option value="accepted">Accepted</option>
           <option value="rejected">Rejected</option>
           <option value="processing">Processing</option>
-          <option value="approved">Approved</option>
+          <option value="in_progress">In Progress</option>
+          <option value="ready_for_shipping">Ready for Shipping</option>
+          <option value="shipped">Shipped</option>
+          <option value="out_for_delivery">Out for Delivery</option>
           <option value="completed">Completed</option>
           <option value="delivered">Delivered</option>
           <option value="cancelled">Cancelled</option>
@@ -532,21 +661,19 @@ const formatDate = (date) => {
                         className={`custom-order-status-select ${getStatusClass(
                           order.status
                         )}`}
-                        value={order.status || "pending"}
+                        value={normalizeAdminStatus(order.status)}
                         onChange={(e) =>
                           handleStatusChange(order, e.target.value)
                         }
                         disabled={updatingStatus}
                       >
-                        <option value="pending">Pending</option>
-                        <option value="quoted">Quoted</option>
-                        <option value="accepted">Accepted</option>
-                        <option value="rejected">Rejected</option>
-                        <option value="processing">Processing</option>
-                        <option value="approved">Approved</option>
-                        <option value="completed">Completed</option>
-                        <option value="delivered">Delivered</option>
-                        <option value="cancelled">Cancelled</option>
+                        {getAvailableStatusOptions(order.status).map(
+                          (option) => (
+                            <option key={option.value} value={option.value}>
+                              {option.label}
+                            </option>
+                          ),
+                        )}
                       </select>
                     </td>
 
@@ -656,6 +783,79 @@ const formatDate = (date) => {
                     <span>Status</span>
                     <strong>{getStatusLabel(selectedOrder.status)}</strong>
                   </div>
+                </div>
+              </div>
+
+              <div className="custom-order-detail-section">
+                <h3>Update Status</h3>
+                <div className="custom-order-status-form">
+                  <label htmlFor="custom-order-status">
+                    Current status
+                  </label>
+                  <select
+                    id="custom-order-status"
+                    className={`custom-order-status-select ${getStatusClass(
+                      selectedStatus,
+                    )}`}
+                    value={selectedStatus}
+                    onChange={(event) =>
+                      setSelectedStatus(event.target.value)
+                    }
+                    disabled={updatingStatus}
+                  >
+                    {getAvailableStatusOptions(selectedOrder.status).map(
+                      (option) => (
+                        <option key={option.value} value={option.value}>
+                          {option.label}
+                        </option>
+                      ),
+                    )}
+                  </select>
+
+                  <label htmlFor="custom-order-status-note">
+                    Admin note (optional)
+                  </label>
+                  <textarea
+                    id="custom-order-status-note"
+                    value={statusNote}
+                    onChange={(event) => setStatusNote(event.target.value)}
+                    maxLength={2000}
+                    rows={3}
+                    placeholder="Add a note about this status update"
+                    disabled={updatingStatus}
+                  />
+
+                  <button
+                    type="button"
+                    className="custom-order-status-submit"
+                    onClick={() =>
+                      void handleStatusChange(
+                        selectedOrder,
+                        selectedStatus,
+                        statusNote,
+                        true,
+                      )
+                    }
+                    disabled={
+                      updatingStatus ||
+                      selectedStatus === normalizeAdminStatus(
+                        selectedOrder.status,
+                      )
+                    }
+                  >
+                    {updatingStatus ? "Updating Status..." : "Save Status"}
+                  </button>
+
+                  {statusFeedback && (
+                    <div
+                      className={`custom-order-alert ${statusFeedback.type}`}
+                      role={
+                        statusFeedback.type === "error" ? "alert" : "status"
+                      }
+                    >
+                      {statusFeedback.message}
+                    </div>
+                  )}
                 </div>
               </div>
 

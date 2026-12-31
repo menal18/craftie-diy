@@ -429,7 +429,7 @@ def product_to_dict(product):
 # GET ALL ACTIVE PRODUCTS
 # GET /api/products
 # =========================================================
-@product_bp.route("", methods=["GET"])
+@product_bp.route("", methods=["GET"], strict_slashes=False)
 def get_products():
 
     products = get_all_products(

@@ -10,6 +10,7 @@ import { Link, useSearchParams, useNavigate } from "react-router-dom";
 import { Helmet } from "react-helmet-async";
 import { getProducts } from "../services/productService";
 import { getCategories } from "../services/categoryService";
+import { getApiErrorMessage } from "../services/apiError";
 import { addToCart } from "../services/cartService";
 import {
   addToWishlist,
@@ -79,8 +80,10 @@ function Shop() {
 
         if (isCurrent) {
           setError(
-            err.response?.data?.message ||
+            getApiErrorMessage(
+              err,
               "Unable to load products. Please try again.",
+            ),
           );
         }
       } finally {

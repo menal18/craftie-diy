@@ -1,6 +1,7 @@
 
 from flask import Blueprint, request, jsonify, current_app
 from flask_jwt_extended import jwt_required, get_jwt_identity
+from datetime import timezone
 
 from extensions import db
 from models.user import User
@@ -24,6 +25,7 @@ from services.custom_order_service import (
     admin_cancel_custom_order,
     set_custom_order_quote,
     update_custom_order_status,
+    get_custom_order_status_history,
     get_custom_orders_by_status,
     get_custom_order_count
 )
@@ -105,6 +107,45 @@ def get_current_user():
 
 def is_admin(user):
     return user and str(user.role).lower() == "admin"
+
+
+def custom_order_status_history_to_dict(history):
+    updated_at = history.created_at
+    if updated_at and updated_at.tzinfo is None:
+        updated_at = updated_at.replace(tzinfo=timezone.utc)
+
+    return {
+        "id": history.id,
+        "custom_order_id": history.custom_order_id,
+        "previous_status": history.previous_status,
+        "new_status": history.new_status,
+        "updated_by_admin_id": history.updated_by_admin_id,
+        "updated_by_user_id": history.updated_by_user_id,
+        "admin_note": history.admin_note,
+        "updated_at": (
+            updated_at.isoformat().replace("+00:00", "Z")
+            if updated_at
+            else None
+        ),
+    }
+
+
+def get_accessible_custom_order(user, order_id):
+    custom_order = get_custom_order_by_id(order_id)
+    if not custom_order:
+        return None
+    if not is_admin(user) and custom_order.user_id != user.id:
+        return None
+    return custom_order
+
+
+def get_tracking_status(status):
+    normalized_status = str(status or "").strip().lower()
+    return {
+        "accepted": "approved",
+        "processing": "in_progress",
+        "completed": "delivered",
+    }.get(normalized_status, normalized_status)
 
 
 # =========================================================
@@ -221,6 +262,55 @@ def get_custom_order(order_id):
 
     return jsonify({
         "custom_order": custom_order_to_dict(custom_order)
+    }), 200
+
+
+@custom_order_bp.route(
+    "/<int:order_id>/tracking",
+    methods=["GET"],
+)
+@jwt_required()
+def get_custom_order_tracking_route(order_id):
+    user = get_current_user()
+    if not user:
+        return jsonify({"message": "User not found"}), 404
+
+    custom_order = get_accessible_custom_order(user, order_id)
+    if not custom_order:
+        return jsonify({"message": "Custom order not found"}), 404
+
+    history = get_custom_order_status_history(custom_order.id)
+    return jsonify({
+        "custom_order": custom_order_to_dict(custom_order),
+        "tracking_status": get_tracking_status(custom_order.status),
+        "status_history": [
+            custom_order_status_history_to_dict(item)
+            for item in history
+        ],
+    }), 200
+
+
+@custom_order_bp.route(
+    "/<int:order_id>/status-history",
+    methods=["GET"],
+)
+@jwt_required()
+def get_custom_order_status_history_route(order_id):
+    user = get_current_user()
+    if not user:
+        return jsonify({"message": "User not found"}), 404
+
+    custom_order = get_accessible_custom_order(user, order_id)
+    if not custom_order:
+        return jsonify({"message": "Custom order not found"}), 404
+
+    history = get_custom_order_status_history(custom_order.id)
+    return jsonify({
+        "custom_order_id": custom_order.id,
+        "status_history": [
+            custom_order_status_history_to_dict(item)
+            for item in history
+        ],
     }), 200
 
 
@@ -482,7 +572,8 @@ def admin_update_custom_order_route(order_id):
         estimated_price=data.get("estimated_price")
         if "estimated_price" in data else None,
         admin_notes=data.get("admin_notes")
-        if "admin_notes" in data else None
+        if "admin_notes" in data else None,
+        admin_id=user.id,
     )
 
     if error:
@@ -555,7 +646,8 @@ def admin_reject_custom_order_route(order_id):
 
     custom_order, error = admin_reject_custom_order(
         custom_order_id=order_id,
-        admin_notes=data.get("admin_notes")
+        admin_notes=data.get("admin_notes"),
+        admin_id=user.id,
     )
 
     if error:
@@ -625,7 +717,8 @@ def admin_cancel_custom_order_route(order_id):
 
     custom_order, error = admin_cancel_custom_order(
         custom_order_id=order_id,
-        admin_notes=data.get("admin_notes")
+        admin_notes=data.get("admin_notes"),
+        admin_id=user.id,
     )
 
     if error:
@@ -716,7 +809,8 @@ def set_custom_order_quote_route(order_id):
     custom_order, error = set_custom_order_quote(
         custom_order_id=order_id,
         estimated_price=estimated_price,
-        admin_notes=data.get("admin_notes")
+        admin_notes=data.get("admin_notes"),
+        admin_id=user.id,
     )
 
     if error:
@@ -801,9 +895,9 @@ def update_custom_order_status_route(order_id):
             "message": "Admin access required"
         }), 403
 
-    data = request.get_json()
+    data = request.get_json(silent=True)
 
-    if not data or not data.get("status"):
+    if not isinstance(data, dict) or not data.get("status"):
         return jsonify({
             "message": "status is required"
         }), 400
@@ -813,7 +907,9 @@ def update_custom_order_status_route(order_id):
 
     custom_order, error = update_custom_order_status(
         custom_order_id=order_id,
-        status=data.get("status")
+        status=data.get("status"),
+        admin_id=user.id,
+        admin_note=data.get("admin_note"),
     )
 
     if error:

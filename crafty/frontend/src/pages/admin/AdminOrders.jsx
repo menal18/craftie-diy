@@ -25,6 +25,8 @@ import {
   updateAdminPaymentStatus,
 } from "../../services/adminService";
 import api from "../../services/api";
+import { PRODUCT_PREPARATION_DAYS } from "../../constants/order";
+import { formatDateOnly } from "../../utils/dateFormatting";
 
 import "./AdminOrders.css";
 
@@ -1077,12 +1079,43 @@ export default function AdminOrders() {
                   </div>
 
                   <div>
-                    <span>Created</span>
+                    <span>Order Date</span>
                     <strong>
                       {formatDateTime(
                         selectedOrder.created_at
                       )}
                     </strong>
+                  </div>
+
+                  <div>
+                    <span>Preparation Time</span>
+                    <strong>
+                      {selectedOrder.preparation_time_days ??
+                        PRODUCT_PREPARATION_DAYS}{" "}
+                      Days
+                    </strong>
+                  </div>
+
+                  <div>
+                    <span>Expected Dispatch Date</span>
+                    <strong>
+                      {formatDateOnly(selectedOrder.expected_dispatch_date) ||
+                        "Not available"}
+                    </strong>
+                  </div>
+
+                  <div>
+                    <span>Actual Shipped Date</span>
+                    <strong>
+                      {selectedOrder.actual_shipped_at
+                        ? formatDateTime(selectedOrder.actual_shipped_at)
+                        : "Not recorded"}
+                    </strong>
+                  </div>
+
+                  <div>
+                    <span>Current Status</span>
+                    <strong>{formatStatus(selectedOrder.order_status)}</strong>
                   </div>
 
                   <div>

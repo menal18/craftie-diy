@@ -13,12 +13,14 @@ import {
   Truck,
   Tag,
   X,
+  CalendarDays,
 } from "lucide-react";
 
 import { getCart } from "../services/cartService";
 import { getAddresses, createAddress } from "../services/addressService";
 
 import { createOrder, previewPromoCode } from "../services/checkoutService";
+import { PRODUCT_PREPARATION_DAYS } from "../constants/order";
 
 import "./Checkout.css";
 
@@ -1038,6 +1040,20 @@ const Checkout = () => {
                 <span>Total</span>
 
                 <strong>{formatPrice(getCheckoutTotal())}</strong>
+              </div>
+
+              <div className="checkout-preparation-notice">
+                <CalendarDays size={20} />
+                <div>
+                  <strong>
+                    Preparation Time: {PRODUCT_PREPARATION_DAYS} Days
+                  </strong>
+                  <p>
+                    Your handmade products need{" "}
+                    {PRODUCT_PREPARATION_DAYS} days of preparation before
+                    dispatch.
+                  </p>
+                </div>
               </div>
 
               {/* PLACE ORDER */}

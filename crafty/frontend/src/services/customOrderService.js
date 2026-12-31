@@ -16,6 +16,20 @@ export const getMyCustomOrder = async (orderId) => {
   return response.data;
 };
 
+export const getCustomOrderTracking = async (orderId) => {
+  const response = await api.get(
+    `/api/custom-orders/${orderId}/tracking`,
+  );
+  return response.data;
+};
+
+export const getCustomOrderStatusHistory = async (orderId) => {
+  const response = await api.get(
+    `/api/custom-orders/${orderId}/status-history`,
+  );
+  return response.data;
+};
+
 export const updateMyCustomOrder = async (orderId, orderData) => {
   const response = await api.put(
     `/api/custom-orders/${orderId}`,

@@ -188,6 +188,59 @@
   line-height: 1.9;
 }
 
+.product-preparation-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  margin-top: 20px;
+  padding: 17px 18px;
+  border: 1px solid #cfe3d1;
+  border-radius: 12px;
+  background: #edf6ee;
+  color: #285535;
+}
+
+.product-preparation-icon {
+  width: 40px;
+  height: 40px;
+  flex: 0 0 40px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: #dceedd;
+  color: #356e43;
+}
+
+.product-preparation-heading {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+
+.product-preparation-heading strong {
+  color: #244b2e;
+  font-size: 14px;
+}
+
+.product-preparation-heading span {
+  color: #356e43;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.product-preparation-card p {
+  margin: 6px 0 3px;
+  color: #315a3a;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.product-preparation-card small {
+  color: #55735b;
+  font-size: 11px;
+}
+
 /* =========================================
    STOCK
 ========================================= */

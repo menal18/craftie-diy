@@ -16,6 +16,10 @@ from services.admin_service import (
     update_admin_profile
 )
 from services.address_service import get_user_address_display
+from services.order_service import (
+    PREPARATION_TIME_DAYS,
+    apply_order_status,
+)
 
 admin_bp = Blueprint(
     "admin",
@@ -248,6 +252,13 @@ def order_to_dict(order):
         # ORDER STATUS
         # =====================================================
         "order_status": order.order_status,
+        "preparation_time_days": PREPARATION_TIME_DAYS,
+        "expected_dispatch_date": (
+            order.expected_dispatch_date.isoformat()
+            if order.expected_dispatch_date
+            else None
+        ),
+        "actual_shipped_at": utc_timestamp_iso(order.actual_shipped_at),
 
         # =====================================================
         # NOTES
@@ -745,7 +756,7 @@ def admin_update_order_status(order_id):
             "allowed_statuses": allowed_statuses
         }), 400
 
-    order.order_status = new_status
+    apply_order_status(order, new_status)
 
     db.session.commit()
 

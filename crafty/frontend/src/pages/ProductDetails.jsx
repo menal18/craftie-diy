@@ -10,9 +10,11 @@ import {
   Star,
   Pencil,
   Trash2,
+  CalendarDays,
 } from "lucide-react";
 
 import { getProduct, getRelatedProducts } from "../services/productService";
+import { getApiErrorMessage } from "../services/apiError";
 import { addToCart } from "../services/cartService";
 import {
   addToWishlist,
@@ -29,6 +31,7 @@ import {
 
 import "./ProductDetails.css";
 import { useCart } from "../context/CartContext";
+import { PRODUCT_PREPARATION_DAYS } from "../constants/order";
 
 const getCurrentUserId = () => {
   try {
@@ -174,8 +177,10 @@ function ProductDetails() {
       } catch (relatedProductsLoadError) {
         if (isCurrent) {
           setRelatedProductsError(
-            relatedProductsLoadError.response?.data?.message ||
+            getApiErrorMessage(
+              relatedProductsLoadError,
               "Unable to load similar products. Please try again.",
+            ),
           );
         }
       } finally {
@@ -337,7 +342,9 @@ function ProductDetails() {
         if (isCurrent) {
           console.error("Product details error:", err);
           setProduct(null);
-          setError(err.response?.data?.message || "Unable to load this product.");
+          setError(
+            getApiErrorMessage(err, "Unable to load this product."),
+          );
         }
       } finally {
         if (isCurrent) setLoading(false);
@@ -627,6 +634,20 @@ function ProductDetails() {
               <p>{product.description}</p>
             </div>
           )}
+
+          <div className="product-preparation-card">
+            <div className="product-preparation-icon">
+              <CalendarDays size={21} />
+            </div>
+            <div>
+              <div className="product-preparation-heading">
+                <strong>Made to Order</strong>
+                <span>{PRODUCT_PREPARATION_DAYS} Days Preparation Time</span>
+              </div>
+              <p>Your handmade product is carefully prepared just for you!</p>
+              <small>Preparation time required before dispatch.</small>
+            </div>
+          </div>
 
           {/* STOCK */}
 

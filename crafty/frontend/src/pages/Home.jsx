@@ -647,6 +647,7 @@ import { Link, useNavigate } from "react-router-dom";
 
 import { getProducts } from "../services/productService";
 import { getCategories } from "../services/categoryService";
+import { getApiErrorMessage } from "../services/apiError";
 import { addToCart } from "../services/cartService";
 import {
   addToWishlist,
@@ -704,7 +705,9 @@ function Home() {
       setProducts(productList);
     } catch (error) {
       console.error("Products API error:", error);
-      setProductError("Unable to load products.");
+      setProductError(
+        getApiErrorMessage(error, "Unable to load products."),
+      );
     } finally {
       setLoadingProducts(false);
     }
@@ -728,7 +731,9 @@ function Home() {
       setCategories(categoryList);
     } catch (error) {
       console.error("Categories API error:", error);
-      setCategoryError("Unable to load collections.");
+      setCategoryError(
+        getApiErrorMessage(error, "Unable to load collections."),
+      );
     } finally {
       setLoadingCategories(false);
     }

@@ -3,6 +3,7 @@ import { ShoppingBag } from "lucide-react";
 import { Link } from "react-router-dom";
 
 import { getBestsellers } from "../services/productService";
+import { getApiErrorMessage } from "../services/apiError";
 import "./Collections.css";
 
 function Bestsellers() {
@@ -31,8 +32,10 @@ function Bestsellers() {
 
         if (isCurrent) {
           setError(
-            requestError.response?.data?.message ||
+            getApiErrorMessage(
+              requestError,
               "Unable to load bestsellers. Please try again.",
+            ),
           );
         }
       } finally {

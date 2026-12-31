@@ -3,6 +3,7 @@ import { Layers } from "lucide-react";
 import { Link } from "react-router-dom";
 
 import { getCategories } from "../services/categoryService";
+import { getApiErrorMessage } from "../services/apiError";
 import "./Collections.css";
 
 function Collections() {
@@ -31,8 +32,10 @@ function Collections() {
 
         if (isCurrent) {
           setError(
-            requestError.response?.data?.message ||
+            getApiErrorMessage(
+              requestError,
               "Unable to load collections. Please try again.",
+            ),
           );
         }
       } finally {

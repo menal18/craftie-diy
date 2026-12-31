@@ -107,6 +107,16 @@ class Order(db.Model):
         default="pending"
     )
 
+    expected_dispatch_date = db.Column(
+        db.Date,
+        nullable=True
+    )
+
+    actual_shipped_at = db.Column(
+        db.DateTime,
+        nullable=True
+    )
+
     notes = db.Column(
         db.Text,
         nullable=True

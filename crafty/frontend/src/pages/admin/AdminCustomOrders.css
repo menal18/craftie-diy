@@ -196,32 +196,33 @@
   cursor: pointer;
 }
 
-.custom-order-status-select.pending {
-  background: #fff6df;
-  color: #8a6500;
-  border-color: #e8d69b;
-}
-
+.custom-order-status-select.pending,
 .custom-order-status-select.quoted {
   background: #fff6df;
   color: #8a6500;
   border-color: #e8d69b;
 }
 
-.custom-order-status-select.processing {
+.custom-order-status-select.processing,
+.custom-order-status-select.ready_for_shipping,
+.custom-order-status-select.shipped,
+.custom-order-status-select.out_for_delivery {
   background: #e9f0ff;
   color: #315d9e;
   border-color: #b9cbea;
 }
 
 .custom-order-status-select.completed,
-.custom-order-status-select.accepted {
+.custom-order-status-select.accepted,
+.custom-order-status-select.approved,
+.custom-order-status-select.delivered {
   background: #e8f6ed;
   color: #236b3b;
   border-color: #b9dec4;
 }
 
-.custom-order-status-select.cancelled {
+.custom-order-status-select.cancelled,
+.custom-order-status-select.rejected {
   background: #fce8e8;
   color: #9d1c1c;
   border-color: #e3b8b8;
@@ -415,7 +416,8 @@
   font-weight: 500;
 }
 
-.custom-order-quote-form {
+.custom-order-quote-form,
+.custom-order-status-form {
   display: flex;
   flex-direction: column;
   align-items: stretch;
@@ -427,7 +429,8 @@
   border-radius: 10px;
 }
 
-.custom-order-quote-form label {
+.custom-order-quote-form label,
+.custom-order-status-form label {
   display: block;
   margin-top: 2px;
   color: var(--primary);
@@ -437,7 +440,9 @@
 }
 
 .custom-order-quote-form input,
-.custom-order-quote-form textarea {
+.custom-order-quote-form textarea,
+.custom-order-status-form textarea,
+.custom-order-status-form select {
   display: block;
   width: 100%;
   max-width: 100%;
@@ -457,20 +462,35 @@
   resize: vertical;
 }
 
+.custom-order-status-form textarea {
+  min-height: 88px;
+  resize: vertical;
+}
+
+.custom-order-status-form .custom-order-status-select {
+  min-height: 42px;
+  width: 100%;
+}
+
 .custom-order-quote-form input:focus,
-.custom-order-quote-form textarea:focus {
+.custom-order-quote-form textarea:focus,
+.custom-order-status-form textarea:focus,
+.custom-order-status-form select:focus {
   outline: none;
   border-color: var(--primary);
   box-shadow: 0 0 0 3px rgba(90, 11, 24, 0.12);
 }
 
 .custom-order-quote-form input:disabled,
-.custom-order-quote-form textarea:disabled {
+.custom-order-quote-form textarea:disabled,
+.custom-order-status-form textarea:disabled,
+.custom-order-status-form select:disabled {
   background: var(--ivory);
   cursor: wait;
 }
 
-.custom-order-quote-submit {
+.custom-order-quote-submit,
+.custom-order-status-submit {
   align-self: flex-start;
   min-height: 42px;
   margin-top: 4px;
@@ -486,22 +506,29 @@
   transition: background-color 0.2s ease, border-color 0.2s ease;
 }
 
-.custom-order-quote-submit:hover:not(:disabled) {
+.custom-order-quote-submit:hover:not(:disabled),
+.custom-order-status-submit:hover:not(:disabled) {
   border-color: var(--primary-dark);
   background: var(--primary-dark);
 }
 
-.custom-order-quote-submit:focus-visible {
+.custom-order-quote-submit:focus-visible,
+.custom-order-status-submit:focus-visible {
   outline: 3px solid rgba(90, 11, 24, 0.2);
   outline-offset: 2px;
 }
 
-.custom-order-quote-submit:disabled {
+.custom-order-quote-submit:disabled,
+.custom-order-status-submit:disabled {
   cursor: wait;
   opacity: 0.7;
 }
 
 .custom-order-quote-form .custom-order-alert {
+  margin: 2px 0 0;
+}
+
+.custom-order-status-form .custom-order-alert {
   margin: 2px 0 0;
 }
 
@@ -626,11 +653,13 @@
     max-height: 96vh;
   }
 
-  .custom-order-quote-form {
+  .custom-order-quote-form,
+  .custom-order-status-form {
     padding: 13px;
   }
 
-  .custom-order-quote-submit {
+  .custom-order-quote-submit,
+  .custom-order-status-submit {
     align-self: stretch;
   }
 }
